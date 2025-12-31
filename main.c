@@ -51,47 +51,151 @@ static void do_for_file(const char *dir, void (*cb)(File_Type type, const char *
 }
 
 void escape_into(const char *str, size_t len, String_Builder *sb);
+typedef struct TemplatedSection {
+	enum Type {
+		TST_PLAIN,
+		TST_STMT,
+		TST_EXPR,
+		TST_DIRECTIVE,
+		TST_EOF,
+		TST_INVALID = -1,
+	} type;
+	size_t begin;
+	size_t end;
+} TemplatedSection;
+static TemplatedSection get_templated_section(String_Builder *from, size_t begin) {
+	if (begin >= from->count) return (TemplatedSection) {
+		.type = TST_EOF,
+		.begin = begin,
+		.end = begin,
+	};
+
+	TemplatedSection res = {
+		.type = TST_PLAIN,
+		.begin = begin,
+		.end = begin,
+	};
+
+	if (strncmp(&from->items[begin], "${", 2) == 0) {
+		res.type = TST_STMT;
+
+		while (res.end < from->count && strncmp(&from->items[res.end], "}$", 2) != 0) {
+			++res.end;
+		}
+		if (res.end >= from->count) {
+			nob_log(ERROR, "In templated statement: Unterminated template section starting at position %lu!", begin);
+			res.type = TST_INVALID;
+			return res;
+		}
+		res.end += 2;
+
+		return res;
+	} else if (strncmp(&from->items[begin], "$[", 2) == 0) {
+		res.type = TST_DIRECTIVE;
+
+		while (res.end < from->count && strncmp(&from->items[res.end], "]$", 2) != 0) {
+			++res.end;
+		}
+		if (res.end >= from->count) {
+			nob_log(ERROR, "In templated directive: Unterminated template section starting at position %lu!", begin);
+			res.type = TST_INVALID;
+			return res;
+		}
+		res.end += 2;
+
+		return res;
+	} else if (strncmp(&from->items[begin], "$(", 2) == 0) {
+		res.type = TST_EXPR;
+
+		while (res.end < from->count && strncmp(&from->items[res.end], ")$", 2) != 0) {
+			++res.end;
+		}
+		if (res.end >= from->count) {
+			nob_log(ERROR, "In templated expression: Unterminated template section starting at position %lu!", begin);
+			res.type = TST_INVALID;
+			return res;
+		}
+		res.end += 2;
+
+		return res;
+	} else {
+		while (
+			res.end < from->count
+			&& strncmp(&from->items[res.end], "${", 2) != 0
+			&& strncmp(&from->items[res.end], "$[", 2) != 0
+			&& strncmp(&from->items[res.end], "$(", 2) != 0
+		) {
+			++res.end;
+		}
+
+		return res;
+	}
+}
 static bool process_templated_file(String_Builder *templated, String_Builder *sb, bool start_ignored) {
-	size_t begin = 0;
+	size_t idx = 0;
 
 	bool ignore = start_ignored;
 
-	while (begin < templated->count) {
-		size_t end = begin;
-		while (end < templated->count && strncmp(&templated->items[end], "${", 2) != 0) {
-			if (strncmp(&templated->items[end], "%[toggle_ignore]%", 17) == 0) {
-				break;
-			}
+	while (idx < templated->count) {
+		const TemplatedSection section = get_templated_section(templated, idx);
+		idx = section.end;
+		if (idx < templated->count && templated->items[idx] == '\n') ++idx;
 
-			++end;
-		}
-		if (!ignore) {
-			sb_append_cstr(sb, "fputs(\"");
-			escape_into(&templated->items[begin], end - begin, sb);
-			sb_append_cstr(sb, "\", stdout);\n");
-		}
-		if (strncmp(&templated->items[end], "%[toggle_ignore]%", 17) == 0) {
-			ignore = !ignore;
-			begin = end + 17;
-			if (begin < templated->count && templated->items[begin] == '\n') ++begin;
-			continue;
-		} else {
-			begin = end + 2;
-		}
+		switch (section.type) {
+			case TST_PLAIN: if (!ignore) {
+				sb_append_cstr(sb, "fputs(\"");
+				escape_into(
+					&templated->items[section.begin],
+					section.end - section.begin, sb
+				);
+				sb_append_cstr(sb, "\", stdout);\n");
+			} break;
+			case TST_STMT: {
+				const size_t begin = section.begin + 2;
+				const size_t end = section.end - 2;
+				assert(begin <= end);
+				sb_appendf(
+					sb, "%.*s\n",
+					(int)(end - begin),
+					&templated->items[begin]
+				);
+			} break;
+			case TST_EXPR: {
+				const size_t begin = section.begin + 2;
+				const size_t end = section.end - 2;
+				assert(begin <= end);
+				sb_appendf(
+					sb, "printf(%.*s);\n",
+					(int)(end - begin),
+					&templated->items[begin]
+				);
+			} break;
+			case TST_DIRECTIVE: {
+				size_t begin = section.begin + 2;
+				size_t end = section.end - 2;
+				assert(begin <= end);
 
-		if (begin >= templated->count) break;
+				while (begin <= end && templated->items[begin] <= ' ') ++begin;
+				while (begin <= end && templated->items[end] <= ' ') --end;
 
-		end = begin;
-		while (end < templated->count && strncmp(&templated->items[end], "}$", 2) != 0) {
-			++end;
+				if (strncmp(&templated->items[begin], "toggle_ignore", end-begin) == 0) {
+					ignore = !ignore;
+				} else {
+					nob_log(
+						ERROR,
+						"Unrecognised directive $[%.*s]$",
+						(int)(end-begin),
+						&templated->items[begin]
+					);
+				}
+			} break;
+			case TST_EOF: {
+				idx = templated->count;
+			} break;
+			case TST_INVALID: {
+				return false;
+			} break;
 		}
-		if (end >= templated->count) {
-			nob_log(ERROR, "Unterminated template section starting at position %lu!", begin);
-			return false;
-		}
-		sb_appendf(sb, "%.*s\n", (int)(end - begin), &templated->items[begin]);
-		begin = end + 2;
-		if (begin < templated->count && templated->items[begin] == '\n') ++begin;
 	}
 
 	return true;

@@ -1,7 +1,7 @@
 ${#include "nav.h"}$
 
 ${void header(void) {}$
-%[toggle_ignore]%
+$[toggle_ignore]$
 <!DOCTYPE html>
 <html lang="en-ZA">
 <head>
@@ -16,16 +16,16 @@ ${void header(void) {}$
         <nav id="navbar">
         ${for (size_t i = 0; i < nav_links_count; ++i) {}$
             ${const NavLink link = nav_links[i];}$
-            <a href="${printf(link.href);}$" ${if (link.id) printf("id=\"%s\"", link.id);}$>${printf(link.name);}$</a>
+            <a href="$(link.href)$" ${if (link.id) {}$ id="$(link.id)$" ${}}$>${printf(link.name);}$</a>
         ${}}$
         </nav>
     </header>
     <main>
-%[toggle_ignore]%
+$[toggle_ignore]$
 ${}}$
 
 ${void footer(void) {}$
-%[toggle_ignore]%
+$[toggle_ignore]$
     </main>
     <footer id="footer">
         <p>&copy; 2023&mdash;2025 <a href="https://pysoft.co.za">Ruan</a></p>
@@ -41,5 +41,5 @@ ${void footer(void) {}$
     </footer>
 </body>
 </html>
-%[toggle_ignore]%
+$[toggle_ignore]$
 ${}}$
