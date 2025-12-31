@@ -1,15 +1,23 @@
 ${#include "nav.h"}$
 
+${static const char *page_title = NULL;}$
+${static const char *page_description = "Ruan's personal website - under construction...";}$
+${static const char *head_extra = NULL;}$
+
 ${void header(void) {}$
+${if (!page_title) {
+    nob_log(INFO, "Set page title with $""{page_title = \"...\";}""$");
+}}$
 $[toggle_ignore]$
 <!DOCTYPE html>
 <html lang="en-ZA">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Ruan's personal website - under construction...">
-    <title>Pysoft</title>
+    <meta name="description" content="$(page_description)$">
+    <title>$(page_title ? "%s – " : "", page_title)$Pysoft</title>
     <link rel="stylesheet" href="/site.css">
+    $(head_extra ? head_extra : "")$
 </head>
 <body>
     <header id="header">
@@ -24,6 +32,8 @@ $[toggle_ignore]$
 $[toggle_ignore]$
 ${}}$
 
+${static const char *license_extra = NULL;}$
+
 ${void footer(void) {}$
 $[toggle_ignore]$
     </main>
@@ -37,9 +47,16 @@ $[toggle_ignore]$
             </a>
             license, unless otherwise specified.
         </p>
-
+        $(license_extra ? license_extra : "")$
     </footer>
 </body>
 </html>
 $[toggle_ignore]$
 ${}}$
+
+${const char *asset(const char *name) {
+    return temp_sprintf("/assets/%s", name);
+}}$
+${const char *image(const char *name) {
+    return asset(temp_sprintf("/images/%s", name));
+}}$

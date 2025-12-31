@@ -3,7 +3,7 @@
 #define NOB_STRIP_PREFIX
 #include "nob.h/nob.h"
 
-static void do_for_file(const char *dir, void (*cb)(File_Type type, const char *file, const char *path));
+static void do_for_file(const char *dir, const char *prefix, void (*cb)(File_Type type, const char *file, const char *path));
 static bool process_templated_file(String_Builder *templated, String_Builder *sb, bool start_ignored);
 
 static struct Fragments {
@@ -14,6 +14,7 @@ static struct Fragments {
 
 static void process_fragment(File_Type type, const char *file, const char *path);
 static void process_page(File_Type type, const char *file, const char *path);
+static void process_static(File_Type type, const char *file, const char *path);
 
 int main(int argc, char **argv) {
 	GO_REBUILD_URSELF(argc, argv);
@@ -28,11 +29,12 @@ int main(int argc, char **argv) {
 	if (!cmd_run(&cmd)) return 1;
 	mkdir_if_not_exists("site/");
 
-	do_for_file("fragments/", process_fragment);
-	do_for_file("pages/", process_page);
+	do_for_file("fragments/", NULL, process_fragment);
+	do_for_file("pages/", NULL, process_page);
+	do_for_file("static/", NULL, process_static);
 }
 
-static void do_for_file(const char *dir, void (*cb)(File_Type type, const char *file, const char *path)) {
+static void do_for_file(const char *dir, const char *prefix, void (*cb)(File_Type type, const char *file, const char *path)) {
 	File_Paths files = {0};
 	const size_t mark = temp_save();
 
@@ -43,6 +45,9 @@ static void do_for_file(const char *dir, void (*cb)(File_Type type, const char *
 			continue;
 		}
 		const char *path = temp_sprintf("%s/%s", dir, file);
+		if (prefix) {
+			file = temp_sprintf("%s/%s", prefix, file);
+		}
 
 		cb(get_file_type(path), file, path);
 	}
@@ -57,6 +62,8 @@ typedef struct TemplatedSection {
 		TST_STMT,
 		TST_EXPR,
 		TST_DIRECTIVE,
+		TST_STRING,
+		TST_LITERAL_DOLLAR,
 		TST_EOF,
 		TST_INVALID = -1,
 	} type;
@@ -83,7 +90,18 @@ static TemplatedSection get_templated_section(String_Builder *from, size_t begin
 			++res.end;
 		}
 		if (res.end >= from->count) {
-			nob_log(ERROR, "In templated statement: Unterminated template section starting at position %lu!", begin);
+			size_t line = 1;
+			size_t line_start = 0;
+
+			size_t idx = 0;
+			while (idx < begin) {
+				if (from->items[idx++] == '\n') {
+					++line;
+					line_start = idx;
+				}
+			}
+
+			nob_log(ERROR, "In templated statement: Unterminated template section starting at %lu:%lu!", line, begin - line_start);
 			res.type = TST_INVALID;
 			return res;
 		}
@@ -97,7 +115,18 @@ static TemplatedSection get_templated_section(String_Builder *from, size_t begin
 			++res.end;
 		}
 		if (res.end >= from->count) {
-			nob_log(ERROR, "In templated directive: Unterminated template section starting at position %lu!", begin);
+			size_t line = 1;
+			size_t line_start = 0;
+
+			size_t idx = 0;
+			while (idx < begin) {
+				if (from->items[idx++] == '\n') {
+					++line;
+					line_start = idx;
+				}
+			}
+
+			nob_log(ERROR, "In templated statement: Unterminated template section starting at %lu:%lu!", line, begin - line_start);
 			res.type = TST_INVALID;
 			return res;
 		}
@@ -111,10 +140,51 @@ static TemplatedSection get_templated_section(String_Builder *from, size_t begin
 			++res.end;
 		}
 		if (res.end >= from->count) {
-			nob_log(ERROR, "In templated expression: Unterminated template section starting at position %lu!", begin);
+			size_t line = 1;
+			size_t line_start = 0;
+
+			size_t idx = 0;
+			while (idx < begin) {
+				if (from->items[idx++] == '\n') {
+					++line;
+					line_start = idx;
+				}
+			}
+
+			nob_log(ERROR, "In templated statement: Unterminated template section starting at %lu:%lu!", line, begin - line_start);
 			res.type = TST_INVALID;
 			return res;
 		}
+		res.end += 2;
+
+		return res;
+	} else if (strncmp(&from->items[begin], "$\"", 2) == 0) {
+		res.type = TST_STRING;
+
+		while (res.end < from->count && strncmp(&from->items[res.end], "\"$", 2) != 0) {
+			++res.end;
+		}
+		if (res.end >= from->count) {
+			size_t line = 1;
+			size_t line_start = 0;
+
+			size_t idx = 0;
+			while (idx < begin) {
+				if (from->items[idx++] == '\n') {
+					++line;
+					line_start = idx;
+				}
+			}
+
+			nob_log(ERROR, "In templated statement: Unterminated template section starting at %lu:%lu!", line, begin - line_start);
+			res.type = TST_INVALID;
+			return res;
+		}
+		res.end += 2;
+
+		return res;
+	} else if (strncmp(&from->items[begin], "$$", 2) == 0) {
+		res.type = TST_LITERAL_DOLLAR;
 		res.end += 2;
 
 		return res;
@@ -124,6 +194,7 @@ static TemplatedSection get_templated_section(String_Builder *from, size_t begin
 			&& strncmp(&from->items[res.end], "${", 2) != 0
 			&& strncmp(&from->items[res.end], "$[", 2) != 0
 			&& strncmp(&from->items[res.end], "$(", 2) != 0
+			&& strncmp(&from->items[res.end], "$$", 2) != 0
 		) {
 			++res.end;
 		}
@@ -188,6 +259,21 @@ static bool process_templated_file(String_Builder *templated, String_Builder *sb
 						&templated->items[begin]
 					);
 				}
+			} break;
+			case TST_STRING: {
+				const size_t begin = section.begin + 2;
+				const size_t end = section.end - 2;
+				assert(begin <= end);
+
+				sb_append_cstr(sb, "\"");
+				escape_into(
+					&templated->items[begin],
+					end - begin, sb
+				);
+				sb_append_cstr(sb, "\"");
+			} break;
+			case TST_LITERAL_DOLLAR: {
+				sb_append_cstr(sb, "putchar('$');\n");
 			} break;
 			case TST_EOF: {
 				idx = templated->count;
@@ -289,6 +375,8 @@ static void process_fragment(File_Type type, const char *file, const char *path)
 static void process_page(File_Type type, const char *file, const char *path) {
 	const size_t mark = temp_save();
 
+	const char *outfile = temp_sprintf("site/%s", file);
+
 	switch (type) {
 		case FILE_REGULAR: {
 			nob_log(INFO, "PAGE FILE: %s", file);
@@ -310,7 +398,10 @@ static void process_page(File_Type type, const char *file, const char *path) {
 			if (!process_templated_file(&inp, &out, false)) exit(1);
 			sb_append_cstr(&out, "}\n");
 
-			const char *cfile = temp_sprintf("build/page-%s.c", file);
+			char *cfile = temp_sprintf("build/page-%s.c", file);
+			for (size_t i = 10; cfile[i] != 0; ++i) {
+				if (cfile[i] == '/') cfile[i] = '-';
+			}
 
 			sb_append_cstr(&out, "#define NOB_IMPLEMENTATION\n");
 			sb_append_cstr(&out, "#include \"../nob.h/nob.h\"");
@@ -321,17 +412,48 @@ static void process_page(File_Type type, const char *file, const char *path) {
 			cmd_append(&cmd, "tcc", "-run", "-Wall", "-Wextra", "-I.", "-Ibuild/", "-Inob.h/", cfile);
 			if (!cmd_run(
 				&cmd,
-				.stdout_path = temp_sprintf("site/%s", file)
+				.stdout_path = outfile
 			)) exit(1);
 		} break;
 		case FILE_DIRECTORY: {
 			nob_log(INFO, "PAGE DIR:  %s", file);
+
+			if (!mkdir_if_not_exists(outfile)) exit(1);
+			do_for_file(path, file, process_page);
 		} break;
 		case FILE_SYMLINK: {
 			nob_log(INFO, "PAGE LINK: %s", file);
 		} break;
 		case FILE_OTHER: {
 			nob_log(INFO, "PAGE ???:  %s", file);
+		} break;
+	}
+
+	temp_rewind(mark);
+}
+
+static void process_static(File_Type type, const char *file, const char *path) {
+	const size_t mark = temp_save();
+
+	const char *outfile = temp_sprintf("site/%s", file);
+
+	switch (type) {
+		case FILE_REGULAR: {
+			nob_log(INFO, "STATIC FILE: %s", file);
+
+			if (!copy_file(path, outfile)) exit(1);
+		} break;
+		case FILE_DIRECTORY: {
+			nob_log(INFO, "STATIC DIR : %s", file);
+
+			if (!mkdir_if_not_exists(outfile)) exit(1);
+			do_for_file(path, file, process_static);
+		} break;
+		case FILE_SYMLINK: {
+			nob_log(INFO, "STATIC LINK: %s", file);
+		} break;
+		case FILE_OTHER: {
+			nob_log(INFO, "STATIC ??? : %s", file);
 		} break;
 	}
 
