@@ -4,7 +4,7 @@
 #include "nob.h/nob.h"
 
 static void do_for_file(const char *dir, const char *prefix, void (*cb)(File_Type type, const char *file, const char *path));
-static bool process_templated_file(String_Builder *templated, String_Builder *sb, bool start_ignored);
+static bool process_templated_file(const char *filename, String_Builder *templated, String_Builder *sb, bool start_ignored);
 
 static struct Fragments {
 	const char **items;
@@ -74,6 +74,36 @@ static void do_for_file(const char *dir, const char *prefix, void (*cb)(File_Typ
 	temp_rewind(mark);
 }
 
+typedef struct FilePos {
+	size_t idx;
+	size_t line;
+	size_t col;
+} FilePos;
+#define sb_atend(sb, pos) ((pos).idx >= (sb).count)
+#define sb_at(sb, pos) (sb).items[(pos).idx]
+#define sb_matches(sb, pos, what) (strcmp(&sb_at(sb, pos), what) == 0)
+#define sb_nmatches(sb, pos, what, len) (strncmp(&sb_at(sb, pos), what, len) == 0)
+#define sb_adv(sb, pos) do { \
+		if (sb_at(sb, *(pos)) == '\n') { \
+			++(pos)->line; \
+			(pos)->col = 1; \
+		} \
+		++(pos)->idx; \
+	} while (0)
+#define sb_advn(sb, pos, n) do { \
+		for (int i = 0; i < n; ++i) sb_adv(sb, pos); \
+	} while (0)
+#define sb_seek_to(sb, pos, str) do { \
+		while (!sb_atend(sb, *(pos)) && !sb_nmatches(sb, *(pos), str, strlen(str))) { \
+			sb_adv(sb, pos); \
+		} \
+	} while (0)
+#define sb_nseek_to(sb, pos, str, len) do { \
+		while (!sb_atend(sb, *(pos)) && !sb_nmatches(sb, *(pos), str, len)) { \
+			sb_adv(sb, pos); \
+		} \
+	} while (0)
+
 void escape_into(const char *str, size_t len, String_Builder *sb);
 typedef struct TemplatedSection {
 	enum Type {
@@ -86,11 +116,17 @@ typedef struct TemplatedSection {
 		TST_EOF,
 		TST_INVALID = -1,
 	} type;
-	size_t begin;
-	size_t end;
+	FilePos begin;
+	FilePos end;
 } TemplatedSection;
-static TemplatedSection get_templated_section(String_Builder *from, size_t begin) {
-	if (begin >= from->count) return (TemplatedSection) {
+#define template_error(pos, msg) do { \
+		nob_log(ERROR, "@ %lu:%lu: " msg, (pos).line, (pos).col); \
+	} while (0)
+#define template_errorf(pos, msg, ...) do { \
+		nob_log(ERROR, "@ %lu:%lu: " msg, (pos).line, (pos).col, __VA_ARGS__); \
+	} while (0)
+static TemplatedSection get_templated_section(String_Builder *from, FilePos begin) {
+	if (sb_atend(*from, begin)) return (TemplatedSection) {
 		.type = TST_EOF,
 		.begin = begin,
 		.end = begin,
@@ -102,147 +138,127 @@ static TemplatedSection get_templated_section(String_Builder *from, size_t begin
 		.end = begin,
 	};
 
-	if (strncmp(&from->items[begin], "${", 2) == 0) {
+	if (sb_nmatches(*from, begin, "${", 2)) {
 		res.type = TST_STMT;
 
-		while (res.end < from->count && strncmp(&from->items[res.end], "}$", 2) != 0) {
-			++res.end;
-		}
-		if (res.end >= from->count) {
-			size_t line = 1;
-			size_t line_start = 0;
-
-			size_t idx = 0;
-			while (idx < begin) {
-				if (from->items[idx++] == '\n') {
-					++line;
-					line_start = idx;
-				}
-			}
-
-			nob_log(ERROR, "In templated statement: Unterminated template section starting at %lu:%lu!", line, begin - line_start);
+		sb_nseek_to(*from, &res.end, "}$", 2);
+		if (sb_atend(*from, res.end)) {
+			template_error(begin, "In templated ${statement}$: Unterminated template section");
 			res.type = TST_INVALID;
 			return res;
 		}
-		res.end += 2;
+		sb_advn(*from, &res.end, 2);
 
 		return res;
-	} else if (strncmp(&from->items[begin], "$[", 2) == 0) {
+	} else if (sb_nmatches(*from, begin, "$[", 2)) {
 		res.type = TST_DIRECTIVE;
 
-		while (res.end < from->count && strncmp(&from->items[res.end], "]$", 2) != 0) {
-			++res.end;
-		}
-		if (res.end >= from->count) {
-			size_t line = 1;
-			size_t line_start = 0;
-
-			size_t idx = 0;
-			while (idx < begin) {
-				if (from->items[idx++] == '\n') {
-					++line;
-					line_start = idx;
-				}
-			}
-
-			nob_log(ERROR, "In templated statement: Unterminated template section starting at %lu:%lu!", line, begin - line_start);
+		sb_nseek_to(*from, &res.end, "]$", 2);
+		if (sb_atend(*from, res.end)) {
+			template_error(begin, "In templated $[directive]$: Unterminated template section");
 			res.type = TST_INVALID;
 			return res;
 		}
-		res.end += 2;
+		sb_advn(*from, &res.end, 2);
 
 		return res;
-	} else if (strncmp(&from->items[begin], "$(", 2) == 0) {
+	} else if (sb_nmatches(*from, begin, "$(", 2)) {
 		res.type = TST_EXPR;
 
-		while (res.end < from->count && strncmp(&from->items[res.end], ")$", 2) != 0) {
-			++res.end;
-		}
-		if (res.end >= from->count) {
-			size_t line = 1;
-			size_t line_start = 0;
-
-			size_t idx = 0;
-			while (idx < begin) {
-				if (from->items[idx++] == '\n') {
-					++line;
-					line_start = idx;
-				}
-			}
-
-			nob_log(ERROR, "In templated statement: Unterminated template section starting at %lu:%lu!", line, begin - line_start);
+		sb_nseek_to(*from, &res.end, ")$", 2);
+		if (sb_atend(*from, res.end)) {
+			template_error(begin, "In templated $(expression)$: Unterminated template section");
 			res.type = TST_INVALID;
 			return res;
 		}
-		res.end += 2;
+		sb_advn(*from, &res.end, 2);
 
 		return res;
-	} else if (strncmp(&from->items[begin], "$\"", 2) == 0) {
+	} else if (sb_nmatches(*from, begin, "$\"", 2)) {
 		res.type = TST_STRING;
 
-		while (res.end < from->count && strncmp(&from->items[res.end], "\"$", 2) != 0) {
-			++res.end;
-		}
-		if (res.end >= from->count) {
-			size_t line = 1;
-			size_t line_start = 0;
-
-			size_t idx = 0;
-			while (idx < begin) {
-				if (from->items[idx++] == '\n') {
-					++line;
-					line_start = idx;
-				}
-			}
-
-			nob_log(ERROR, "In templated statement: Unterminated template section starting at %lu:%lu!", line, begin - line_start);
+		sb_seek_to(*from, &res.end, "\"$");
+		if (sb_atend(*from, res.end)) {
+			template_error(begin, "In templated $\"string\"$: Unterminated template section");
 			res.type = TST_INVALID;
 			return res;
 		}
-		res.end += 2;
+		sb_advn(*from, &res.end, 2);
 
 		return res;
-	} else if (strncmp(&from->items[begin], "$$", 2) == 0) {
+	} else if (sb_nmatches(*from, begin, "$$", 2)) {
 		res.type = TST_LITERAL_DOLLAR;
-		res.end += 2;
+		sb_advn(*from, &res.end, 2);
 
 		return res;
 	} else {
 		while (
-			res.end < from->count
-			&& strncmp(&from->items[res.end], "${", 2) != 0
-			&& strncmp(&from->items[res.end], "$[", 2) != 0
-			&& strncmp(&from->items[res.end], "$(", 2) != 0
-			&& strncmp(&from->items[res.end], "$$", 2) != 0
+			!sb_atend(*from, res.end)
+			&& !sb_nmatches(*from, res.end, "${", 2)
+			&& !sb_nmatches(*from, res.end, "$[", 2)
+			&& !sb_nmatches(*from, res.end, "$(", 2)
+			&& !sb_nmatches(*from, res.end, "$$", 2)
 		) {
-			++res.end;
+			sb_adv(*from, &res.end);
 		}
 
 		return res;
 	}
 }
-static bool process_templated_file(String_Builder *templated, String_Builder *sb, bool start_ignored) {
-	size_t idx = 0;
+static bool process_templated_file(const char *filename, String_Builder *templated, String_Builder *sb, bool start_ignored) {
+	FilePos at = {
+		.line = 1,
+		.col = 1,
+		.idx = 0,
+	};
+	size_t prev_start = 0;
+
+	String_Builder sfile = {0};
+	sb_append_cstr(&sfile, "\"");
+	escape_into(filename, strlen(filename), &sfile);
+	sb_append_cstr(&sfile, "\"");
 
 	bool ignore = start_ignored;
 
-	while (idx < templated->count) {
-		const TemplatedSection section = get_templated_section(templated, idx);
-		idx = section.end;
-		if (idx < templated->count && templated->items[idx] == '\n') ++idx;
+	while (!sb_atend(*templated, at)) {
+		const TemplatedSection section = get_templated_section(templated, at);
+		at = section.end;
+		if (!sb_atend(*templated, at) && sb_at(*templated, at) == '\n') {
+			sb_adv(*templated, &at);
+		}
 
+		if (
+			(sb->count < 2
+			|| sb->items[sb->count-2] == ';'
+			|| sb->items[sb->count-2] == '{'
+			|| sb->items[sb->count-2] == '}'
+			|| sb->count == 0 || sb->items[prev_start] == '#')
+			&& section.type != TST_DIRECTIVE
+			&& section.type != TST_EOF
+			&& section.type != TST_INVALID
+			&& !(section.type == TST_PLAIN && ignore)
+		) {
+			// only insert line directives after a completed statement,
+			// not in the middle of statements
+			sb_appendf(
+				sb, "#line %lu %.*s\n",
+				section.begin.line,
+				(int)sfile.count, sfile.items
+			);
+		}
+		if (section.type != TST_PLAIN || !ignore) prev_start = section.begin.idx;
 		switch (section.type) {
 			case TST_PLAIN: if (!ignore) {
 				sb_append_cstr(sb, "fputs(\"");
 				escape_into(
-					&templated->items[section.begin],
-					section.end - section.begin, sb
+					&sb_at(*templated, section.begin),
+					section.end.idx - section.begin.idx, sb
 				);
 				sb_append_cstr(sb, "\", stdout);\n");
 			} break;
 			case TST_STMT: {
-				const size_t begin = section.begin + 2;
-				const size_t end = section.end - 2;
+				const size_t begin = section.begin.idx + 2;
+				const size_t end = section.end.idx - 2;
 				assert(begin <= end);
 				sb_appendf(
 					sb, "%.*s\n",
@@ -251,8 +267,8 @@ static bool process_templated_file(String_Builder *templated, String_Builder *sb
 				);
 			} break;
 			case TST_EXPR: {
-				const size_t begin = section.begin + 2;
-				const size_t end = section.end - 2;
+				const size_t begin = section.begin.idx + 2;
+				const size_t end = section.end.idx - 2;
 				assert(begin <= end);
 				sb_appendf(
 					sb, "printf(%.*s);\n",
@@ -261,8 +277,8 @@ static bool process_templated_file(String_Builder *templated, String_Builder *sb
 				);
 			} break;
 			case TST_DIRECTIVE: {
-				size_t begin = section.begin + 2;
-				size_t end = section.end - 2;
+				size_t begin = section.begin.idx + 2;
+				size_t end = section.end.idx - 2;
 				assert(begin <= end);
 
 				while (begin <= end && templated->items[begin] <= ' ') ++begin;
@@ -280,8 +296,8 @@ static bool process_templated_file(String_Builder *templated, String_Builder *sb
 				}
 			} break;
 			case TST_STRING: {
-				const size_t begin = section.begin + 2;
-				const size_t end = section.end - 2;
+				const size_t begin = section.begin.idx + 2;
+				const size_t end = section.end.idx - 2;
 				assert(begin <= end);
 
 				sb_append_cstr(sb, "\"");
@@ -295,7 +311,7 @@ static bool process_templated_file(String_Builder *templated, String_Builder *sb
 				sb_append_cstr(sb, "putchar('$');\n");
 			} break;
 			case TST_EOF: {
-				idx = templated->count;
+				at.idx = templated->count;
 			} break;
 			case TST_INVALID: {
 				return false;
@@ -371,7 +387,7 @@ static void process_fragment(File_Type type, const char *file, const char *path)
 			sb_append_cstr(&out, "#define NOB_STRIP_PREFIX\n");
 			sb_append_cstr(&out, "#include \"../nob.h/nob.h\"\n");
 			sb_append_cstr(&out, "#include \"../page_util.h\"\n");
-			if (!process_templated_file(&inp, &out, true)) exit(1);
+			if (!process_templated_file(path, &inp, &out, true)) exit(1);
 
 			write_entire_file(temp_sprintf("build/%s", file), out.items, out.count);
 
@@ -414,11 +430,11 @@ static void process_page(File_Type type, const char *file, const char *path) {
 				sb_append_cstr(&out, "\"\n");
 			}
 			sb_append_cstr(&out, "int main(int argc, char **argv) {\n");
-			if (!process_templated_file(&inp, &out, false)) exit(1);
+			if (!process_templated_file(path, &inp, &out, false)) exit(1);
 			sb_append_cstr(&out, "}\n");
 
 			char *cfile = temp_sprintf("build/page-%s.c", file);
-			for (size_t i = 10; cfile[i] != 0; ++i) {
+			for (size_t i = strlen("build/"); cfile[i] != 0; ++i) {
 				if (cfile[i] == '/') cfile[i] = '-';
 			}
 
@@ -427,12 +443,23 @@ static void process_page(File_Type type, const char *file, const char *path) {
 
 			nob_write_entire_file(cfile, out.items, out.count);
 
+			nob_log(INFO, "CHANGING DIRECTORY");
+			if (chdir("build/") != 0) exit(1);
+			nob_log(INFO, "CHANGED DIRECTORY");
+
+			cfile = &cfile[strlen("build/")];
+			outfile = temp_sprintf("../%s", outfile);
+
+			nob_log(INFO, "cfile: %s ; outfile: %s", cfile, outfile);
+
 			Cmd cmd = {0};
-			cmd_append(&cmd, "tcc", "-run", "-Wall", "-Wextra", "-I.", "-Ibuild/", "-Inob.h/", cfile);
+			cmd_append(&cmd, "tcc", "-run", "-Wall", "-Wextra", cfile);
 			if (!cmd_run(
 				&cmd,
 				.stdout_path = outfile
 			)) exit(1);
+
+			if (chdir("../") != 0) exit(1);
 		} break;
 		case FILE_DIRECTORY: {
 			nob_log(INFO, "PAGE DIR:  %s", file);
