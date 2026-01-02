@@ -223,7 +223,7 @@ static bool process_templated_file(const char *filename, String_Builder *templat
 	while (!sb_atend(*templated, at)) {
 		const TemplatedSection section = get_templated_section(templated, at);
 		at = section.end;
-		if (!sb_atend(*templated, at) && sb_at(*templated, at) == '\n') {
+		if (section.type != TST_LITERAL_DOLLAR && !sb_atend(*templated, at) && sb_at(*templated, at) == '\n') {
 			sb_adv(*templated, &at);
 		}
 
