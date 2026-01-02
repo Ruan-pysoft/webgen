@@ -16,22 +16,41 @@ static void process_fragment(File_Type type, const char *file, const char *path)
 static void process_page(File_Type type, const char *file, const char *path);
 static void process_static(File_Type type, const char *file, const char *path);
 
-int main(int argc, char **argv) {
-	GO_REBUILD_URSELF(argc, argv);
-
+static bool clean() {
 	Cmd cmd = {0};
 
 	cmd_append(&cmd, "rm", "-rf", "build/");
-	if (!cmd_run(&cmd)) return 1;
-	mkdir_if_not_exists("build/");
+	if (!cmd_run(&cmd)) return false;
 
 	cmd_append(&cmd, "rm", "-rf", "site/");
-	if (!cmd_run(&cmd)) return 1;
+	if (!cmd_run(&cmd)) return false;
+
+	return true;
+}
+
+static bool build() {
+	mkdir_if_not_exists("build/");
 	mkdir_if_not_exists("site/");
 
 	do_for_file("fragments/", NULL, process_fragment);
 	do_for_file("pages/", NULL, process_page);
 	do_for_file("static/", NULL, process_static);
+
+	return true;
+}
+
+int main(int argc, char **argv) {
+	GO_REBUILD_URSELF(argc, argv);
+
+	for (int i = 1; i < argc; ++i) {
+		if (strcmp(argv[i], "clean") == 0) {
+			if (!clean()) return 1;
+			return 0;
+		}
+	}
+
+	if (!clean()) return 1;
+	if (!build()) return 1;
 }
 
 static void do_for_file(const char *dir, const char *prefix, void (*cb)(File_Type type, const char *file, const char *path)) {
