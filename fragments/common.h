@@ -60,3 +60,31 @@ ${const char *asset(const char *name) {
 ${const char *image(const char *name) {
     return asset(temp_sprintf("/images/%s", name));
 }}$
+
+${
+struct {
+    const char **items;
+    size_t count;
+    size_t capacity;
+} footnotes = {0};
+
+void fn(void) {
+    nob_da_append(&footnotes, NULL);
+
+    const size_t fn_num = footnotes.count;
+    printf("<sup><a href=\"#fn%lu\" id=\"fnref%lu\" class=\"footnote-ref\">%lu</a></sup>", fn_num, fn_num, fn_num);
+}
+void fn_text(const char *text) {
+    size_t idx = 0;
+    for (; idx < footnotes.count; ++idx) {
+        if (footnotes.items[idx] == NULL) break;
+    }
+    if (idx == footnotes.count) {
+        nob_log(ERROR, "Cannot create footnote text without footnote reference first!");
+       return;
+    }
+    footnotes.items[idx] = text;
+    const size_t fn_num = idx+1;
+    printf("<div class=\"footnote\" id=\"fn%lu\"><sup><a href=\"#fnref%lu\" class=\"footnote-backref\">^%lu</a></sup> %s</div>", fn_num, fn_num, fn_num, text);
+}
+}$
