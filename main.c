@@ -16,25 +16,32 @@ static void process_fragment(File_Type type, const char *file, const char *path)
 static void process_page(File_Type type, const char *file, const char *path);
 static void process_static(File_Type type, const char *file, const char *path);
 
+const char *working_dir = ".";
+const char *build_dir = "build/";
+const char *site_dir;
+const char *fragments_dir;
+const char *pages_dir;
+const char *static_dir;
+
 static bool clean() {
 	Cmd cmd = {0};
 
-	cmd_append(&cmd, "rm", "-rf", "build/");
+	cmd_append(&cmd, "rm", "-rf", build_dir);
 	if (!cmd_run(&cmd)) return false;
 
-	cmd_append(&cmd, "rm", "-rf", "site/");
+	cmd_append(&cmd, "rm", "-rf", site_dir);
 	if (!cmd_run(&cmd)) return false;
 
 	return true;
 }
 
 static bool build() {
-	mkdir_if_not_exists("build/");
-	mkdir_if_not_exists("site/");
+	mkdir_if_not_exists(build_dir);
+	mkdir_if_not_exists(site_dir);
 
-	do_for_file("fragments/", NULL, process_fragment);
-	do_for_file("pages/", NULL, process_page);
-	do_for_file("static/", NULL, process_static);
+	do_for_file(fragments_dir, NULL, process_fragment);
+	do_for_file(pages_dir, NULL, process_page);
+	do_for_file(static_dir, NULL, process_static);
 
 	return true;
 }
@@ -47,7 +54,18 @@ int main(int argc, char **argv) {
 			if (!clean()) return 1;
 			return 0;
 		}
+
+		if (strcmp(argv[i], "--dir") == 0 || strcmp(argv[i], "-d") == 0) {
+			assert(i != argc-1);
+			working_dir = argv[i+1];
+			++i;
+		}
 	}
+
+	site_dir = temp_sprintf("%s/site/", working_dir);
+	fragments_dir = temp_sprintf("%s/fragments/", working_dir);
+	pages_dir = temp_sprintf("%s/pages/", working_dir);
+	static_dir = temp_sprintf("%s/static/", working_dir);
 
 	if (!clean()) return 1;
 	if (!build()) return 1;
@@ -410,7 +428,7 @@ static void process_fragment(File_Type type, const char *file, const char *path)
 static void process_page(File_Type type, const char *file, const char *path) {
 	const size_t mark = temp_save();
 
-	const char *outfile = temp_sprintf("site/%s", file);
+	const char *outfile = temp_sprintf("%s%s", site_dir, file);
 
 	switch (type) {
 		case FILE_REGULAR: {
@@ -481,7 +499,7 @@ static void process_page(File_Type type, const char *file, const char *path) {
 static void process_static(File_Type type, const char *file, const char *path) {
 	const size_t mark = temp_save();
 
-	const char *outfile = temp_sprintf("site/%s", file);
+	const char *outfile = temp_sprintf("%s%s", site_dir, file);
 
 	switch (type) {
 		case FILE_REGULAR: {
