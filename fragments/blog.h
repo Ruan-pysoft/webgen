@@ -14,7 +14,7 @@ static const BlogEntry blog_entries[] = {
         .id = "website",
         .title = "Finally, a website!",
         .description = "(TODO)",
-        .pub_date = "2026-02-15",
+        .pub_date = "2026-02-16",
     },
 };
 static const size_t blog_entries_count = sizeof(blog_entries)/sizeof(*blog_entries);
