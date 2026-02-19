@@ -20,7 +20,7 @@
 void create_site_dir(const char *dir) {
 	const size_t mark = temp_save();
 
-	dir = temp_sprintf("../"SITE_DIR"/%s", dir);
+	dir = temp_sprintf(SITE_DIR"/%s", dir);
 	mkdir_if_not_exists(dir);
 
 	temp_rewind(mark);
@@ -28,7 +28,7 @@ void create_site_dir(const char *dir) {
 FILE *create_site_file(const char *fname) {
 	const size_t mark = temp_save();
 
-	const char *fpath = temp_sprintf("../"SITE_DIR"/%s", fname);
+	const char *fpath = temp_sprintf(SITE_DIR"/%s", fname);
 	FILE *f = fopen(fpath, "w");
 
 	temp_rewind(mark);
@@ -38,7 +38,7 @@ FILE *create_site_file(const char *fname) {
 FILE *open_working_file(const char *fname) {
 	const size_t mark = temp_save();
 
-	const char *fpath = temp_sprintf("../"WORKING_DIR"/%s", fname);
+	const char *fpath = temp_sprintf(WORKING_DIR"/%s", fname);
 	FILE *f = fopen(fpath, "r");
 
 	temp_rewind(mark);

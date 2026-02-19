@@ -64,9 +64,9 @@ int main(int argc, char **argv) {
 		}
 	}
 
-	working_dir_def = temp_sprintf("-DWORKING_DIR=\"%s\"", working_dir);
+	working_dir_def = temp_sprintf("-DWORKING_DIR=\"../%s\"", working_dir);
 	site_dir = temp_sprintf("%s/site/", working_dir);
-	site_dir_def = temp_sprintf("-DSITE_DIR=\"%s\"", site_dir);
+	site_dir_def = temp_sprintf("-DSITE_DIR=\"../%s\"", site_dir);
 	fragments_dir = temp_sprintf("%s/fragments/", working_dir);
 	pages_dir = temp_sprintf("%s/pages/", working_dir);
 	static_dir = temp_sprintf("%s/static/", working_dir);
