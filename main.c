@@ -17,11 +17,13 @@ static void process_page(File_Type type, const char *file, const char *path);
 static void process_static(File_Type type, const char *file, const char *path);
 
 const char *working_dir = ".";
+const char *working_dir_def;
 const char *build_dir = "build/";
 const char *site_dir;
 const char *fragments_dir;
 const char *pages_dir;
 const char *static_dir;
+const char *site_dir_def;
 
 static bool clean() {
 	Cmd cmd = {0};
@@ -62,7 +64,9 @@ int main(int argc, char **argv) {
 		}
 	}
 
+	working_dir_def = temp_sprintf("-DWORKING_DIR=\"%s\"", working_dir);
 	site_dir = temp_sprintf("%s/site/", working_dir);
+	site_dir_def = temp_sprintf("-DSITE_DIR=\"%s\"", site_dir);
 	fragments_dir = temp_sprintf("%s/fragments/", working_dir);
 	pages_dir = temp_sprintf("%s/pages/", working_dir);
 	static_dir = temp_sprintf("%s/static/", working_dir);
@@ -471,7 +475,7 @@ static void process_page(File_Type type, const char *file, const char *path) {
 			nob_log(INFO, "cfile: %s ; outfile: %s", cfile, outfile);
 
 			Cmd cmd = {0};
-			cmd_append(&cmd, "tcc", "-run", "-Wall", "-Wextra", cfile);
+			cmd_append(&cmd, "tcc", site_dir_def, working_dir_def, "-run", "-Wall", "-Wextra", cfile);
 			if (!cmd_run(
 				&cmd,
 				.stdout_path = outfile
