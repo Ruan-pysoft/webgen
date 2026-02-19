@@ -276,7 +276,7 @@ static bool process_templated_file(const char *filename, String_Builder *templat
 					&sb_at(*templated, section.begin),
 					section.end.idx - section.begin.idx, sb
 				);
-				sb_append_cstr(sb, "\", stdout);\n");
+				sb_append_cstr(sb, "\", OUTFILE);\n");
 			} break;
 			case TST_STMT: {
 				const size_t begin = section.begin.idx + 2;
@@ -293,7 +293,7 @@ static bool process_templated_file(const char *filename, String_Builder *templat
 				const size_t end = section.end.idx - 2;
 				assert(begin <= end);
 				sb_appendf(
-					sb, "printf(%.*s);\n",
+					sb, "fprintf(OUTFILE, %.*s);\n",
 					(int)(end - begin),
 					&templated->items[begin]
 				);
@@ -330,7 +330,7 @@ static bool process_templated_file(const char *filename, String_Builder *templat
 				sb_append_cstr(sb, "\"");
 			} break;
 			case TST_LITERAL_DOLLAR: {
-				sb_append_cstr(sb, "putchar('$');\n");
+				sb_append_cstr(sb, "fputc('$', OUTFILE);\n");
 			} break;
 			case TST_EOF: {
 				at.idx = templated->count;
@@ -452,6 +452,7 @@ static void process_page(File_Type type, const char *file, const char *path) {
 				sb_append_cstr(&out, "\"\n");
 			}
 			sb_append_cstr(&out, "int main(int argc, char **argv) {\n");
+			sb_append_cstr(&out, "    OUTFILE = stdout;\n");
 			if (!process_templated_file(path, &inp, &out, false)) exit(1);
 			sb_append_cstr(&out, "}\n");
 

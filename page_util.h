@@ -5,6 +5,8 @@
 #define NOB_STRIP_PREFIX
 #include "nob.h/nob.h"
 
+FILE *OUTFILE;
+
 /*void ping() {
 	const size_t max_dir_len = 16 * 1024;
 	char dir_buf[max_dir_len];
